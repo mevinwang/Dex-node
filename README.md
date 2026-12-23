@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # dex-node · 用 Node.js 读懂两条链上的 DEX 成交
 
 把两个 Go 目录里的链上数据解析放在同一个 JavaScript 项目。只读 RPC，不用助记词、钱包、Docker 或数据库服务。使用 Node.js 24+，本机验证版本为 26.5.1。项目自带公开主网样本，先离线学，再换 RPC。
@@ -65,3 +66,6 @@ sqlite3 data/dex.sqlite "SELECT network,protocol,type,count(*) FROM events GROUP
 - 公共 RPC 有配额和历史窗口。请求超时 30 秒，临时失败最多尝试三次。403/429 可稍后 resume 或换节点。EVM 扫描需 finalized、eth_getLogs 和对应高度的 eth_call 及 Multicall3 合约。整批元数据请求失败时 scan 停止，tx/block 仍可显示原始数量。单个合约缺 decimals 时保留 raw。Solana 需支持 jsonParsed、getBlock、getBlocks 和相应交易版本，当前版本上限 1。串行轮询不能保证跟上 Solana 出块速度。
 - EVM 协议标签按事件 ABI 匹配，任意合约都能发相同日志。factory 是池自报地址，未做可信工厂反查。价格是单次兑换比率，未做防操纵、跨池聚合、美元换算或交易者净收益核算。
 - 目标是解析与学习。没有迁移课程中的私钥、下单、限价策略、Jito、持仓风控，也没有复制 Go 微服务、Kafka、Redis、MySQL 与推送系统。公开节点验证只覆盖样本，不能据此推断全网覆盖率。
+=======
+# Dex-node
+>>>>>>> d9ca01692380dc122cdca1ceaf9edf0ac712b32d
