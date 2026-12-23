@@ -12,38 +12,30 @@ export function openStore(path, network) {
     CREATE TABLE IF NOT EXISTS cursor(network TEXT PRIMARY KEY,height INTEGER,hash TEXT);
   `)
   const insert = db.prepare('INSERT INTO events VALUES(?,?,?,?,?,?,?,?)')
+  const remove = db.prepare('DELETE FROM events WHERE network=? AND height=?')
+  const block = db.prepare('INSERT OR REPLACE INTO blocks VALUES(?,?,?,?)')
+  const cursor = db.prepare('INSERT OR REPLACE INTO cursor VALUES(?,?,?)')
+  const last = db.prepare('SELECT * FROM cursor WHERE network=?')
+  const previous = db.prepare(`SELECT payload FROM events
+    WHERE network=? AND pool=? AND height<? AND protocol='UniswapV4' AND type='Initialize'
+    ORDER BY height DESC LIMIT 1`)
   return {
     initialization(pool, height) {
-      const row = db
-        .prepare(
-          "SELECT payload FROM events WHERE network=? AND pool=? AND height<? AND protocol='UniswapV4' AND type='Initialize' ORDER BY height DESC LIMIT 1",
-        )
-        .get(network, pool, height)
+      const row = previous.get(network, pool, height)
       return row && JSON.parse(row.payload)
     },
-    last: () => db.prepare('SELECT * FROM cursor WHERE network=?').get(network),
+    last: () => last.get(network),
     save(b) {
       db.exec('BEGIN IMMEDIATE')
       try {
-        db.prepare('DELETE FROM events WHERE network=? AND height=?').run(network, b.height)
-        for (const r of b.rows)
-          insert.run(
-            network,
-            b.height,
-            r.tx,
-            String(r.index),
-            r.protocol ?? null,
-            r.type,
-            r.pool ?? null,
-            JSON.stringify(r),
-          )
-        db.prepare('INSERT OR REPLACE INTO blocks VALUES(?,?,?,?)').run(
-          network,
-          b.height,
-          b.hash,
-          b.time,
-        )
-        db.prepare('INSERT OR REPLACE INTO cursor VALUES(?,?,?)').run(network, b.height, b.hash)
+        remove.run(network, b.height)
+        for (const r of b.rows) {
+          if (!r.tx || r.index == null || !/^\d+(\.\d+)?$/.test(r.index)) throw Error('无效的事件标识')
+          insert.run(network, b.height, r.tx, String(r.index), r.protocol ?? null,
+            r.type, r.pool ?? null, JSON.stringify(r))
+        }
+        block.run(network, b.height, b.hash, b.time)
+        cursor.run(network, b.height, b.hash)
         db.exec('COMMIT')
       } catch (e) {
         db.exec('ROLLBACK')

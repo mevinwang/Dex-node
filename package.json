@@ -6,7 +6,10 @@
   "scripts": {
     "test": "node --test",
     "start": "node src/cli.js",
-    "demo": "node src/cli.js demo"
+    "demo": "node src/cli.js demo",
+    "bench": "node bench/parse.js",
+    "prove": "uv run --script proofs.py",
+    "bench:scan": "node bench/scan.js"
   },
   "keywords": [],
   "author": "",
@@ -19,5 +22,8 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "devDependencies": {
+    "fast-check": "^5.0.1"
   }
 }

@@ -1,5 +1,5 @@
 import { AbiCoder, Interface, keccak256, toQuantity, ZeroAddress } from 'ethers'
-import { trade } from './amount.js'
+import { trade, swapTrade } from './amount.js'
 
 export const extraEvents = {
   UniswapV4: [
@@ -41,12 +41,9 @@ export function special(row, args) {
     if (managers[row.chainId]?.[0] !== row.contract.toLowerCase()) return
     row.pool = args.id
     // Swap delta is from the caller's point of view.
-    if (row.type === 'Swap' && args.amount0 * args.amount1 < 0n) {
-      const [a, b] = [args.amount0, args.amount1]
-      row.trade = trade(
-        { tokenIndex: a < 0n ? 0 : 1, raw: a < 0n ? -a : -b },
-        { tokenIndex: a > 0n ? 0 : 1, raw: a > 0n ? a : b },
-      )
+    if (row.type === 'Swap') {
+      const fill = swapTrade(-args.amount0, -args.amount1)
+      if (fill) row.trade = fill
     }
   } else if (row.protocol === 'Curve') {
     if (args.soldId < 0n || args.boughtId < 0n || args.soldId === args.boughtId) return
@@ -84,9 +81,9 @@ const abi = new Interface([
 function batch(rpc, height) {
   const jobs = new Map()
   function add(target, method, args, apply) {
-    const data = abi.encodeFunctionData(method, args)
-    const key = target + data
-    if (!jobs.has(key)) jobs.set(key, { target, method, data, callbacks: [] })
+    const key = [target.toLowerCase(), method, ...args].join(':')
+    if (!jobs.has(key))
+      jobs.set(key, { target, method, data: abi.encodeFunctionData(method, args), callbacks: [] })
     jobs.get(key).callbacks.push(apply)
   }
   async function run() {
@@ -99,6 +96,7 @@ function batch(rpc, height) {
         toQuantity(height),
       ])
       const [results] = abi.decodeFunctionResult('aggregate3', hex)
+      if (results.length !== chunk.length) throw Error('incomplete aggregate3 response')
       results.forEach(({ success, returnData }, k) => {
         if (!success) return
         const job = chunk[k]

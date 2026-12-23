@@ -1,8 +1,7 @@
 import { mkdirSync } from 'node:fs'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { history } from './candles.js'
 import { client } from './rpc.js'
-import { source } from './source.js'
+import { source, scan } from './source.js'
 import { replay } from './demo.js'
 import { openStore } from './store.js'
 
@@ -76,42 +75,10 @@ async function run() {
   mkdirSync('data', { recursive: true })
   const store = openStore('data/dex.sqlite', src.network)
   try {
-    let prev = !target || target === 'resume' ? store.last() : null
-    let tip = await src.head()
-    let h = prev
-      ? prev.height + 1
-      : !target || ['latest', 'resume'].includes(target)
-        ? tip
-        : integer(target)
-    for (let done = 0; done < limit;) {
-      if (h > tip) {
-        tip = await src.head()
-        if (h > tip) {
-          if (limit !== Infinity) {
-            console.error('已到 finalized 高度', tip)
-            break
-          }
-          await sleep(chain === 'sol' ? 500 : 5000)
-          continue
-        }
-      }
-      if (chain === 'sol') {
-        const slots = await rpc('getBlocks', [h, Math.min(h + 99, tip), { commitment: 'finalized' }])
-        if (!slots.length) {
-          h = Math.min(h + 100, tip + 1)
-          continue
-        }
-        h = slots[0]
-      }
-      const b = await src.block(h, true, store.initialization)
-      if (prev && (b.parent !== prev.hash || b.parentHeight !== prev.height))
-        throw Error('父块不匹配，已停止推进断点，请检查 RPC 并从已知高度重扫')
-      store.save(b)
-      console.error(src.network, h, b.hash)
+    const start = !target || ['resume', 'latest'].includes(target) ? target : integer(target)
+    for await (const b of scan(src, store, start, limit)) {
+      console.error(src.network, b.height, b.hash)
       print(b.rows)
-      prev = { height: h, hash: b.hash }
-      h++
-      done++
     }
   } finally {
     store.close()

@@ -1,5 +1,8 @@
-import Decimal from 'decimal.js'
 import { DatabaseSync } from 'node:sqlite'
+import { Price } from './amount.js'
+
+// 78 digits (uint256) + 255 decimal places + 16 digits of record count.
+const Volume = Price.clone({ precision: 350 })
 
 // 按实际写入顺序处理同块交易，固定 base 后再算价格，避免反向交易把价格倒置。
 export function candles(records, base, seconds = 60) {
@@ -7,12 +10,14 @@ export function candles(records, base, seconds = 60) {
   const bars = new Map()
   for (const { time, payload } of records) {
     const t = JSON.parse(payload).trade
-    if (!t?.outputPerInput || time == null) continue
+    if (!t?.outputPerInput || !Number.isSafeInteger(time)) continue
     const [b, q] = t.input.address === base ? [t.input, t.output] : [t.output, t.input]
-    if (b.address !== base || !q.address || !new Decimal(b.amount).gt(0) || !new Decimal(q.amount).gt(0))
+    if (b.address !== base || !q.address || q.address === base || !b.amount || !q.amount)
       continue
-    const price = new Decimal(q.amount).div(b.amount).toSignificantDigits(24)
-    const start = Math.floor(time / seconds) * seconds
+    const amount = new Volume(b.amount), quote = new Price(q.amount)
+    if (!amount.gt(0) || !quote.gt(0) || !amount.isFinite() || !quote.isFinite()) continue
+    const price = quote.div(amount)
+    const start = time >= 0 ? time - time % seconds : Math.floor(time / seconds) * seconds
     const key = start + '-' + q.address
     const bar = bars.get(key) ?? {
       start,
@@ -21,13 +26,13 @@ export function candles(records, base, seconds = 60) {
       open: price,
       high: price,
       low: price,
-      volume: new Decimal(0),
+      volume: new Volume(0),
       count: 0,
     }
-    bar.high = Decimal.max(bar.high, price)
-    bar.low = Decimal.min(bar.low, price)
+    if (price.gt(bar.high)) bar.high = price
+    if (price.lt(bar.low)) bar.low = price
     bar.close = price
-    bar.volume = bar.volume.plus(b.amount)
+    bar.volume = bar.volume.plus(amount)
     bar.count++
     bars.set(key, bar)
   }

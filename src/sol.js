@@ -1,13 +1,11 @@
 import bs58 from 'bs58'
-import extra from './extra-idl.json' with { type: 'json' }
-import original from './idl.json' with { type: 'json' }
+import { decode58 } from './base58.js'
+import programs from './idl.js'
 import { trade } from './amount.js'
 
-const programs = { ...original, ...extra }
 const SOL = 'So11111111111111111111111111111111111111112'
 const v4 = '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'
-const bytes = (ix) => Buffer.from(bs58.decode(ix.data))
-const tag = (b) => b.subarray(0, 8).toString('hex')
+const tag = (b) => b.toString('hex', 0, 8)
 
 // IDL 中的定长参数用小端序。只读取已声明的前缀，保留原始 data 供升级后重放。
 function read(buf, schema) {
@@ -25,8 +23,12 @@ function read(buf, schema) {
     if (!n || p + n > buf.length) throw Error('short field')
     const part = buf.subarray(p, p + n)
     if (type === 'pubkey') result[key] = bs58.encode(part)
-    else if (type === 'bool') result[key] = Boolean(part[0])
-    else {
+    else if (type === 'bool') {
+      if (part[0] > 1) throw Error('invalid bool')
+      result[key] = Boolean(part[0])
+    } else if (n === 8) {
+      result[key] = String(type === 'i64' ? buf.readBigInt64LE(p) : buf.readBigUInt64LE(p))
+    } else {
       const value = BigInt('0x' + Buffer.from(part).reverse().toString('hex'))
       result[key] = String(type.startsWith('i') ? BigInt.asIntN(n * 8, value) : value)
     }
@@ -54,33 +56,33 @@ function rayV4(code, accounts) {
 function pumpFill(row, children, program, decimals) {
   const a = row.accounts
   const buy = row.type.startsWith('buy')
+  const base = a.base_mint || a.mint, quote = a.quote_mint || SOL
+  if (!base || !a.user || !row.pool) return
+  let event
   for (const ix of children) {
     if (ix.programId !== row.contract || !ix.data) continue
-    const data = bytes(ix)
+    const data = decode58(ix.data)
     if (tag(data) !== 'e445a52e51cb9a1d') continue
     const schema = program.events[tag(data.subarray(8))]
     if (!schema) continue
     const e = read(data.subarray(16), schema)
-    const base = a.base_mint || a.mint,
-      quote = a.quote_mint || SOL
     if (e.user !== a.user) continue
-    if (program.name === 'PumpFun' ? e.mint !== base || e.is_buy !== buy : e.pool !== a.pool) continue
-    row.event = e
-    const b = e.token_amount || e.base_amount_out || e.base_amount_in
-    const q =
-      e.user_quote_amount_in ||
-      e.user_quote_amount_out ||
-      (e.quote_mint === quote && BigInt(e.quote_amount || 0) > 0n
-        ? e.quote_amount
-        : quote === SOL
-          ? e.sol_amount
-          : null)
-    if (!b || !q || q === '0') return
-    const token = { address: base, raw: b, decimals: decimals.get(base) }
-    const payment = { address: quote, raw: q, decimals: decimals.get(quote) }
-    row.trade = buy ? trade(payment, token) : trade(token, payment)
-    return
+    if (program.name === 'PumpFun') {
+      if (e.mint !== base || e.is_buy !== buy) continue
+    } else if (e.pool !== a.pool || !(buy ? e.base_amount_out : e.base_amount_in)) continue
+    if (event) return // Ambiguous direct children cannot identify a single fill.
+    event = e
   }
+  if (!event) return
+  row.event = event
+  const b = event.token_amount || event.base_amount_out || event.base_amount_in
+  let q = event.user_quote_amount_in || event.user_quote_amount_out
+  if (!q && event.quote_mint === quote && BigInt(event.quote_amount || 0) > 0n) q = event.quote_amount
+  if (!q && quote === SOL) q = event.sol_amount
+  if (!b || !q || q === '0') return
+  const token = { address: base, raw: b, decimals: decimals.get(base) }
+  const payment = { address: quote, raw: q, decimals: decimals.get(quote) }
+  row.trade = buy ? trade(payment, token) : trade(token, payment)
 }
 
 function transfer(ix, balances) {
@@ -100,50 +102,51 @@ function transfer(ix, balances) {
   }
 }
 
-function transferFill(row, children, balances) {
+// Each leg lists the user account, vault and (when declared) mint. Meteora
+// names both vaults without fixing direction, so match their mints by vault.
+function transferFill(row, children, balances, accounts) {
   const a = row.accounts
-  const buy = row.type.startsWith('buy')
-  let src =
-    a.inputTokenAccount ||
-    a.input_token_account ||
-    a.user_token_in ||
-    (buy ? a.user_quote_token : a.user_base_token)
-  let dst =
-    a.outputTokenAccount ||
-    a.output_token_account ||
-    a.user_token_out ||
-    (buy ? a.user_base_token : a.user_quote_token)
-  let vaults = [
-    a.reserve_x,
-    a.reserve_y,
-    a.token_a_vault,
-    a.token_b_vault,
-    a.base_vault,
-    a.quote_vault,
-  ].filter(Boolean)
+  let src = a.inputTokenAccount || a.input_token_account || a.user_token_in
+  let dst = a.outputTokenAccount || a.output_token_account || a.user_token_out
+  let vaults, mints, reversible = false
   if (a.whirlpool) {
-    const forward = row.fields.a_to_b
-    if (typeof forward !== 'boolean') return
-    src = forward ? a.token_owner_account_a : a.token_owner_account_b
-    dst = forward ? a.token_owner_account_b : a.token_owner_account_a
-    vaults = [a.token_vault_a, a.token_vault_b]
+    if (typeof row.fields.a_to_b !== 'boolean') return
+    const [i, o] = row.fields.a_to_b ? ['a', 'b'] : ['b', 'a']
+    src = a['token_owner_account_' + i]
+    dst = a['token_owner_account_' + o]
+    vaults = [a['token_vault_' + i], a['token_vault_' + o]]
+    mints = [a['token_mint_' + i], a['token_mint_' + o]]
+  } else if (row.protocol === 'LaunchLab') {
+    const [i, o] = row.type.startsWith('buy') ? ['quote', 'base'] : ['base', 'quote']
+    src = a['user_' + i + '_token']
+    dst = a['user_' + o + '_token']
+    vaults = [a[i + '_vault'], a[o + '_vault']]
+    mints = [a[i + '_token_mint'], a[o + '_token_mint']]
+  } else if (row.protocol.startsWith('Meteora')) {
+    reversible = true
+    vaults = [a.reserve_x || a.token_a_vault || a.base_vault, a.reserve_y || a.token_b_vault || a.quote_vault]
+    mints = [a.token_x_mint || a.token_a_mint || a.base_mint, a.token_y_mint || a.token_b_mint || a.quote_mint]
+  } else if (row.protocol === 'RaydiumV4') {
+    reversible = true
+    // Legacy layouts have no named vault fields. Only require membership
+    // among the non-user accounts following token program, pool and authority.
+    vaults = accounts.slice(3, -3)
+    mints = []
+  } else {
+    vaults = [a.inputVault, a.outputVault]
+    mints = [a.inputTokenMint || a.inputVaultMint, a.outputTokenMint || a.outputVaultMint]
   }
-  const transfers = children.map((i) => transfer(i, balances)).filter(Boolean)
-  const inputs = transfers.filter(
-    (t) => t.source === src && (!vaults.length || vaults.includes(t.destination)),
-  )
-  const outputs = transfers.filter(
-    (t) => t.destination === dst && (!vaults.length || vaults.includes(t.source)),
-  )
-  if (
-    src &&
-    dst &&
-    inputs.length === 1 &&
-    outputs.length === 1 &&
-    inputs[0] !== outputs[0] &&
-    inputs[0].destination !== outputs[0].source
-  )
-    row.trade = trade(inputs[0], outputs[0])
+  if (!row.pool || !src || !dst || src === dst || vaults.some((v) => !v)) return
+  const transfers = children.map((ix) => transfer(ix, balances)).filter(Boolean)
+  const inputs = transfers.filter((t) => t.source === src && vaults.includes(t.destination))
+  const outputs = transfers.filter((t) => t.destination === dst && vaults.includes(t.source))
+  if (inputs.length !== 1 || outputs.length !== 1) return
+  const [input] = inputs, [output] = outputs
+  const i = vaults.indexOf(input.destination), o = vaults.indexOf(output.source)
+  if (input === output || i === o || (!reversible && (i !== 0 || o !== 1))) return
+  if (input.address && mints[i] && input.address !== mints[i]) return
+  if (output.address && mints[o] && output.address !== mints[o]) return
+  if (input.raw != null && output.raw != null) row.trade = trade(input, output)
 }
 
 export function parseSol({ transaction, meta, slot }) {
@@ -182,7 +185,7 @@ export function parseSol({ transaction, meta, slot }) {
         }
         const program = programs[contract]
         if (!program && contract !== v4) return
-        const buf = bytes(ix)
+        const buf = decode58(ix.data)
         const schema = program ? program.instructions[tag(buf)] : rayV4(buf[0], ix.accounts)
         if (!schema) return
         const accounts = {}
@@ -213,7 +216,7 @@ export function parseSol({ transaction, meta, slot }) {
         }
         if (/^(buy|sell|swap)/.test(row.type)) {
           if (program?.events) pumpFill(row, children, program, decimals)
-          else transferFill(row, children, balances)
+          else transferFill(row, children, balances, ix.accounts)
         }
         rows.push(row)
       } catch {

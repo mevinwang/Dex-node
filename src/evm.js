@@ -1,12 +1,12 @@
-import { Interface } from 'ethers'
-import { trade } from './amount.js'
+import { EventFragment, getAddress } from 'ethers'
+import { trade, swapTrade } from './amount.js'
+import { extraEvents, special, enrichRows } from './pools.js'
 
 const swap =
   'address indexed sender,address indexed recipient,int256 amount0,int256 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick'
 const meme =
   'address token,address account,uint256 price,uint256 amount,uint256 cost,uint256 fee,uint256 offers,uint256 funds'
-import { extraEvents, special, enrichRows } from './pools.js'
-const schemas = {
+export const schemas = {
   ...extraEvents,
   V2: [
     'PairCreated(address indexed token0,address indexed token1,address pair,uint256 count)',
@@ -29,10 +29,42 @@ const schemas = {
     'Approval(address indexed owner,address indexed spender,uint256 value)',
   ],
 }
+// Only static, one-word ABI types are used here. Compute offsets once per event.
+// Cache only pure EIP-55 formatting, never logs or block-dependent metadata.
+const addresses = new Map()
+function address(word) {
+  let value = addresses.get(word)
+  if (!value) {
+    if (word.length !== 66 || !word.startsWith('0x000000000000000000000000')) throw Error('address')
+    value = getAddress('0x' + word.slice(26).toLowerCase())
+    if (addresses.size >= 4096) addresses.clear()
+    addresses.set(word, value)
+  }
+  return value
+}
+
+function reader(type) {
+  if (type === 'address') return address
+  if (type === 'bytes32') return (word) => word.toLowerCase()
+  const match = /^(u?int)(\d+)$/.exec(type)
+  if (!match) throw Error('Unsupported static ABI type ' + type)
+  const cast = match[1] === 'int' ? BigInt.asIntN : BigInt.asUintN
+  const bits = Number(match[2])
+  return (word) => cast(bits, BigInt(word))
+}
+
 const formats = new Map()
 for (const [protocol, events] of Object.entries(schemas)) {
-  const abi = new Interface(events.map((e) => 'event ' + e))
-  for (const f of abi.fragments) formats.set(f.topicHash, { protocol, abi, f })
+  for (const spec of events) {
+    const f = EventFragment.from(spec)
+    let count = 1, size = 2
+    const inputs = f.inputs.map(({ name, type, indexed }) => {
+      const offset = indexed ? count++ : size
+      if (!indexed) size += 64
+      return { name, indexed, offset, read: reader(type) }
+    })
+    formats.set(f.topicHash, { protocol, type: f.name, inputs, count, size })
+  }
 }
 const create = '0x396d5e902b675b032348d3d2e9517ee8f0c4a926603fbc075d3d282ff00cad20'
 export const topics = [create, ...formats.keys()]
@@ -51,30 +83,37 @@ export function decode(log, chainId) {
   if (topic === create)
     return { ...base, protocol: 'FourMeme', type: 'TokenCreateRaw', data: log.data, topics: log.topics }
   if (!fmt) return
-  const { protocol, abi, f } = fmt
+  const { protocol, type, inputs, count, size } = fmt
   // ERC721 shares Transfer's signature but indexes tokenId.
-  const indexed = f.inputs.filter((i) => i.indexed).length
-  if (log.topics.length !== 1 + indexed || log.data.length !== 2 + 64 * (f.inputs.length - indexed))
-    return
-  const args = abi.decodeEventLog(f, log.data, log.topics)
-  const fields = Object.fromEntries(f.inputs.map((p, i) => [p.name, String(args[i])]))
-  const row = { ...base, protocol, type: f.name, fields }
-  if (protocol === 'ERC20') return row
+  if (log.topics.length !== count || log.data.length !== size) return
+  const fields = {}
+  const row = { ...base, protocol, type, fields }
+  if (!/^0x[0-9a-fA-F]*$/.test(log.data)) throw Error('data')
+  if (protocol === 'ERC20') {
+    fields[inputs[0].name] = address(log.topics[1])
+    fields[inputs[1].name] = address(log.topics[2])
+    fields.value = String(BigInt(log.data))
+    return row
+  }
+  const args = {}
+  for (const { name, indexed, offset, read } of inputs) {
+    const word = indexed ? log.topics[offset] : '0x' + log.data.slice(offset, offset + 64)
+    if (indexed && !/^0x[0-9a-fA-F]{64}$/.test(word)) throw Error('topic')
+    args[name] = read(word)
+    fields[name] = String(args[name])
+  }
   row.pool = fields.pool || fields.pair || fields.token || log.address
   if (extraEvents[protocol]) return special(row, args)
   if (protocol === 'FourMeme') {
-    row.direction = f.name === 'TokenPurchase' ? 'buy' : 'sell'
+    row.direction = type === 'TokenPurchase' ? 'buy' : 'sell'
     row.managerMatch =
       chainId === 56 && log.address.toLowerCase() === '0x5c952063c7fc8610ffdb798152d69f0b9550762b'
   }
-  if (f.name === 'Swap') {
+  if (type === 'Swap') {
     const a = protocol === 'V2' ? args.amount0In - args.amount0Out : args.amount0
     const b = protocol === 'V2' ? args.amount1In - args.amount1Out : args.amount1
-    if (a * b < 0n)
-      row.trade = trade(
-        { tokenIndex: a > 0n ? 0 : 1, raw: a > 0n ? a : b },
-        { tokenIndex: a > 0n ? 1 : 0, raw: a < 0n ? -a : -b },
-      )
+    const fill = swapTrade(a, b)
+    if (fill) row.trade = fill
   }
   return row
 }

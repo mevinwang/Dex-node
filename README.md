@@ -21,6 +21,8 @@ node src/cli.js demo UniswapV4 --json
 npm test
 ```
 
+性能对照、回归性质、Z3 模型和已知限制见 [验证记录](VERIFICATION.md)。更新已有工作区后执行一次 `npm ci` 安装测试依赖。
+
 默认 demo 从 16 组主网样本得到 19 条兑换。表中 from/to 是资产符号或地址前缀。加 --json 可查看完整字段。试着比较 Orca 两行的 tx、index、pool。**同一个 tx 下出现了两个不同的池**，所以用交易哈希作为成交表唯一键会丢记录。表中每一行代表一步兑换，路由总成交量不能直接用各步的数量相加。
 
 | 样本名，可接在 demo 后 | 先找哪个字段 | 成交量证据 |
@@ -69,7 +71,7 @@ flowchart TD
 
 ## 第 2 课 · EVM 同样叫 Swap，读法各不相同
 
-从 [source.js](src/source.js) 看取数。查单笔用 eth_getTransactionReceipt，查整块用 eth_getLogs 按事件签名筛选。进入 [evm.js](src/evm.js) 后，ethers 根据 topic0 找 ABI，结合 topics 中的 indexed 字段和 data 中的其他字段解码。签名相同只说明格式兼容，仿盘也能发同样的日志。
+从 [source.js](src/source.js) 看取数。查单笔用 eth_getTransactionReceipt，查整块用 eth_getLogs 按事件签名筛选。[evm.js](src/evm.js) 在启动时用 ethers 解析事件签名并计算静态字段位置。每条日志按 topic0 找布局，从 topics 和 data 读取定长字段。地址校验和由 ethers 生成，最多缓存 4096 项。签名相同只说明格式兼容，仿盘也能发同样的日志。
 
 ### 实验 2 · 只改观察视角，买卖方向就会反转
 
@@ -119,7 +121,7 @@ node --test --test-name-pattern='Orca|Meteora'
 
 在 [Orca 样本](fixtures/OrcaWhirlpool.json) 里找 index 为 2 的内部指令组。输出索引 2.3 表示零起算的外层第 2 号指令下第 3 条内部调用，2.0 留给外层本身。2.6 是另一条调用。索引的小数点是字符串分隔符，不表示小数或嵌套深度。
 
-1. programId 选择程序。把 data 从 Base58 还原为字节，根据前 8 字节选 [指令布局](src/extra-idl.json)。这里是 Anchor 指令，Raydium AMM V4 等有不同编码。
+1. programId 选择程序。把 data 从 Base58 还原为字节，根据前 8 字节选 [指令布局](src/idl.js)。这里是 Anchor 指令，Raydium AMM V4 等有不同编码。
 2. 2.3 的 a_to_b 为 false，所以用户付 B、收 A。检查输入从用户 B 账户进入 B 金库，输出从 A 金库进入用户 A 账户。
 3. 输入 319414712 ÷ 10⁶ = 319.414712 USDC，输出 5411827076 ÷ 10⁹ = 5.411827076 WSOL。other_amount_threshold 为 0，并不意味着到账为 0。
 4. 2.6 属于另一个池。把第一跳的金库地址换错时，第一跳应该丢失成交信息，第二跳仍然可解析。对应测试在 [pools.test.js](test/pools.test.js)。
@@ -135,7 +137,7 @@ Meteora DLMM 从 lb_pair 识别池，核对 reserve_x 和 reserve_y。DAMM v2 �
 | fields、accounts、event | 解码的参数、账户映射、可选的执行事件。指令中的 minimum 或 maximum 是约束 |
 | trade.input/output.raw | 原始整数，保存成字符串避免超过 JavaScript 安全整数范围 |
 | decimals、amount | 数量 = raw ÷ 10^decimals。缺精度时不假设 18 |
-| outputPerInput | 输出数量 ÷ 输入数量，最多 24 位有效数字。反向兑换要先统一方向 |
+| outputPerInput | 双边数量均为正且精度齐全时，输出数量 ÷ 输入数量，直接舍入到最多 24 位有效数字。反向兑换要先统一方向 |
 
 **练习**　同一池先用 2 A 换 6 B，再用 8 B 换 2 A。若 base 是 A，开盘、收盘和成交量各是多少？答案为 3 B/A、4 B/A、4 A。第二笔要用 8 ÷ 2。见 [amount.js](src/amount.js) 和 [candles.js](src/candles.js)。
 
@@ -175,7 +177,7 @@ node src/cli.js evm scan resume 5 --summary
 node src/cli.js sol scan latest watch --trades
 ```
 
-有限次数到达 finalized 就结束。resume 默认从上次成功高度之后开始，无断点则从最新 finalized 开始。latest 或指定高度会重设该网络的断点，保留其他高度历史。Solana 通过 getBlocks 跳过无块 slot。每块在一个 SQLite 事务中替换同高度事件并更新断点。检测到续扫父块不一致时停止，需从分叉之前手动重扫到最新。没有后台自动修复重组或补齐任意历史空洞。
+有限次数到达 finalized 就结束。resume 默认从上次成功高度之后开始，无断点则从最新 finalized 开始。latest 或指定高度会重设该网络的断点，保留其他高度历史。Solana 每次用 getBlocks 查询最多 100 个已最终确认的 slot，按序处理返回的所有区块，跳过无块 slot，达到指定数量即停止。每块在一个 SQLite 事务中替换同高度事件并更新断点。检测到续扫父块不一致时停止，需从分叉之前手动重扫到最新。没有后台自动修复重组或补齐任意历史空洞。
 
 ### 查询其他池和断点
 
@@ -198,7 +200,7 @@ sqlite3 data/dex.sqlite "SELECT network,protocol,type,count(*) FROM events GROUP
 | Curve、Balancer | Curve 常见 TokenExchange、TokenExchangeUnderlying、含 fee 和 packedPriceScale 的 Crypto 格式。Balancer V2/V3 Swap |
 | Orca、Meteora | Whirlpool 单池 swap、swap_v2。DLMM 含 exact out、price impact 变体。DAMM v2、DBC 的 swap、swap2，DBC 额外识别 swap2_with_transfer_hook。仅解析静态参数前缀，未逐一验证所有变体 |
 | Four.meme | 创建事件保留原文，买卖解出 token、account、price、amount、cost、fee 等原始字段。managerMatch 仅核对 Go 中的 BSC 地址。报价币及精度未确认，不混入 K 线 |
-| Solana | Pump.fun、PumpSwap、Raydium AMM V4、CPMM、CLMM、LaunchLab 常见兑换，部分建池、迁移、流动性指令和 SPL Token、Token-2022 转账。具体指令及参数前缀见 src/idl.json 和 rayV4 |
+| Solana | Pump.fun、PumpSwap、Raydium AMM V4、CPMM、CLMM、LaunchLab 常见兑换，部分建池、迁移、流动性指令和 SPL Token、Token-2022 转账。具体指令及参数前缀见 src/idl.js 和 rayV4 |
 | 存储 | SQLite blocks、events、cursor。网络按 EVM chainId 或 Solana genesis hash 区分。payload 是解析结果，非完整原始区块 |
 
 ### 使用边界
@@ -206,9 +208,6 @@ sqlite3 data/dex.sqlite "SELECT network,protocol,type,count(*) FROM events GROUP
 - 公共 RPC 有配额和历史窗口。请求超时 30 秒，临时失败最多尝试三次。403/429 可稍后 resume 或换节点。EVM 扫描需 finalized、eth_getLogs 和对应高度的 eth_call 及 Multicall3 合约。整批元数据请求失败时 scan 停止，tx/block 仍可显示原始数量。单个合约缺 decimals 时保留 raw。Solana 需支持 jsonParsed、getBlock、getBlocks 和相应交易版本，当前版本上限 1。串行轮询不能保证跟上 Solana 出块速度。
 - EVM 协议标签按事件 ABI 匹配，任意合约都能发相同日志。factory 是池自报地址，未做可信工厂反查。价格是单次兑换比率，未做防操纵、跨池聚合、美元换算或交易者净收益核算。
 - 目标是解析与学习。没有迁移课程中的私钥、下单、限价策略、Jito、持仓风控，也没有复制 Go 微服务、Kafka、Redis、MySQL 与推送系统。公开节点验证只覆盖样本，不能据此推断全网覆盖率。
-=======
-# Dex-node
->>>>>>> d9ca01692380dc122cdca1ceaf9edf0ac712b32d
 
 ### 用实测结果排错
 
@@ -223,8 +222,8 @@ sqlite3 data/dex.sqlite "SELECT network,protocol,type,count(*) FROM events GROUP
 ## 继续开发 · 添加下一种池
 
 1. 选一笔成功交易，保存原始日志或 jsonParsed 交易，记下预期池 ID、双边整数和方向。再选一笔多跳或缺元数据的反例。
-2. EVM 从 [evm.js](src/evm.js) 的 schemas 登记事件。特殊池要在 [pools.js](src/pools.js) 明确事件视角、池的唯一标识和查币方式。新增格式应单独分支，避免套用 Balancer 的字段。
-3. Solana 从官方 IDL 确定程序地址、指令标识、小端参数和账户顺序。扩展 [extra-idl.json](src/extra-idl.json)，再在 transferFill 或独立的事件处理函数中核对实际资金流。
+2. EVM 从 [evm.js](src/evm.js) 的 schemas 登记事件。当前只支持单个 ABI 字的整数、地址和 bytes32，新类型需要新增解码逻辑和对照测试。特殊池要在 [pools.js](src/pools.js) 明确事件视角、池的唯一标识和查币方式。新增格式应单独分支，避免套用 Balancer 的字段。
+3. Solana 从官方 IDL 确定程序地址、指令标识、小端参数和账户顺序。在 [idl.js](src/idl.js) 中按账户顺序分组，指令表用八字节标识映射到指令名和按序排列的 `字段名:类型`，再在 transferFill 或独立的事件处理函数中核对实际资金流。
 4. 用 [测试样例](test/pools.test.js) 回归整数、精度、错误管理器、错配金库、缺元数据的行为。最后跑一块主网并核对数据库中的事件数量。
 
 ### 对照上游原始定义
