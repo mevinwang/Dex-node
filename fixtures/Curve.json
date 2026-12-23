@@ -1,0 +1,29 @@
+{
+  "log": {
+    "address": "0x21e27a5e5513d6e65c4f830167390997aa84843a",
+    "topics": [
+      "0x8b3e96f2b889fa771c53c981b40daf005f63f637f1869f707052d15a3dd97140",
+      "0x000000000000000000000000008e86bd3743be1307dd1e67cfc8916162c3fe05"
+    ],
+    "data": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ba5b950af0f400000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000ba7fad9a7c8f0",
+    "blockHash": "0xc0274ee335bfbe51a636bdb1a4f06e39849baf6f13a922dac634b40a661de191",
+    "blockNumber": "0x1975485",
+    "blockTimestamp": "0x6b2c0ed7",
+    "transactionHash": "0x5965ef93b07fe45d3b9931486170026ee976b15674f811941b2f25c66411da79",
+    "transactionIndex": "0x6",
+    "logIndex": "0x2a",
+    "removed": false
+  },
+  "assets": [
+    {
+      "address": "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
+      "symbol": "ETH",
+      "decimals": 18
+    },
+    {
+      "address": "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84",
+      "symbol": "stETH",
+      "decimals": 18
+    }
+  ]
+}

@@ -1,13 +1,12 @@
-import { readFileSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { history } from './candles.js'
 import { client } from './rpc.js'
 import { source } from './source.js'
-import { decode, attachPool } from './evm.js'
-import { parseSol } from './sol.js'
+import { replay } from './demo.js'
 import { openStore } from './store.js'
 
-const help = `node src/cli.js demo
+const help = `node src/cli.js demo [PROTOCOL] [--json]
 node src/cli.js candles NETWORK POOL BASE [SECONDS]
 node src/cli.js evm|sol tx HASH
 node src/cli.js evm|sol block [HEIGHT]
@@ -41,22 +40,7 @@ async function run() {
     return
   }
   if (chain === 'demo') {
-    const metadata = JSON.parse(readFileSync(new URL('../fixtures/metadata.json', import.meta.url)))
-    const rows = [
-      'V2',
-      'V3',
-      'PumpFun',
-      'PumpSwap',
-      'RaydiumV4',
-      'RaydiumCPMM',
-      'RaydiumCLMM',
-      'LaunchLab',
-    ].flatMap((name) => {
-      const raw = JSON.parse(readFileSync(new URL('../fixtures/' + name + '.json', import.meta.url)))
-      return raw.topics
-        ? [attachPool(decode(raw, 1), metadata[raw.address])]
-        : parseSol(raw).filter((r) => r.protocol === name)
-    })
+    const rows = replay(action)
     if (!args.includes('--summary') && !args.includes('--json')) {
       console.table(
         rows
@@ -119,7 +103,7 @@ async function run() {
         }
         h = slots[0]
       }
-      const b = await src.block(h, true)
+      const b = await src.block(h, true, store.initialization)
       if (prev && (b.parent !== prev.hash || b.parentHeight !== prev.height))
         throw Error('父块不匹配，已停止推进断点，请检查 RPC 并从已知高度重扫')
       store.save(b)

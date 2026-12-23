@@ -8,7 +8,7 @@
 |---|---|---|
 | evm_consumer/apps/consumer/internal/logic/eth/producer、block | [cli.js](src/cli.js)、[source.js](src/source.js)、[rpc.js](src/rpc.js) | Go 的生产消费流程简化为逐块 await，网络和解析分开 |
 | evm_consumer/pkg/constants/events.go、eth/exchange | [evm.js](src/evm.js) 的 schemas、decode | ethers 从 ABI 计算 topic，按日志逐条解码，保留同一合约多次兑换 |
-| eth/pair、eth/token、eth/multicall、block/price.go | evm.js 的 lookup、attachPool 和 [amount.js](src/amount.js) | 用同一高度读池和代币，避免拿今天的元数据拼历史样本 |
+| eth/pair、eth/token、eth/multicall、block/price.go | pools.js 的 batch、enrichRows 和 [amount.js](src/amount.js) | 用同一高度读池和代币，避免拿今天的元数据拼历史样本 |
 | web3fun-Dex/2.交易解析 的 3、5、6、10–14、19 章 | [sol.js](src/sol.js) 的 parseSol、read、pumpFill、rayFill | 区分顶层指令、内部调用与真正成交量 |
 | web3fun-Dex/6.实战 的 12–17、26 章和 evm_consumer/model | [store.js](src/store.js)、[candles.js](src/candles.js) | 断点、事务、按池和时间分组 |
 

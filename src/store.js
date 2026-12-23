@@ -13,6 +13,14 @@ export function openStore(path, network) {
   `)
   const insert = db.prepare('INSERT INTO events VALUES(?,?,?,?,?,?,?,?)')
   return {
+    initialization(pool, height) {
+      const row = db
+        .prepare(
+          "SELECT payload FROM events WHERE network=? AND pool=? AND height<? AND protocol='UniswapV4' AND type='Initialize' ORDER BY height DESC LIMIT 1",
+        )
+        .get(network, pool, height)
+      return row && JSON.parse(row.payload)
+    },
     last: () => db.prepare('SELECT * FROM cursor WHERE network=?').get(network),
     save(b) {
       db.exec('BEGIN IMMEDIATE')

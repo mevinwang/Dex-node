@@ -17,7 +17,7 @@ export async function source(chain, rpc) {
         if (tx.meta?.err) throw Error('交易执行失败')
         return parseSol(tx)
       },
-      async block(height, strict = false) {
+      async block(height, strict = false, initialization) {
         const b = required(await rpc('getBlock', [height, { ...config, rewards: false }]))
         return {
           height,
@@ -39,7 +39,7 @@ export async function source(chain, rpc) {
       if (Number(receipt.status) === 0) throw Error('交易执行失败')
       return parseLogs(rpc, receipt.logs, chainId, Number(receipt.blockNumber))
     },
-    async block(height, strict = false) {
+    async block(height, strict = false, initialization) {
       const tag = toQuantity(height)
       const b = await header(tag)
       const logs = await rpc('eth_getLogs', [{ fromBlock: tag, toBlock: tag, topics: [topics] }])
@@ -50,7 +50,7 @@ export async function source(chain, rpc) {
         parent: b.parentHash,
         parentHeight: height - 1,
         time: Number(b.timestamp),
-        rows: await parseLogs(rpc, logs, chainId, height, strict),
+        rows: await parseLogs(rpc, logs, chainId, height, strict, initialization),
       }
     },
   }

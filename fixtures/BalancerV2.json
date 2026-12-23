@@ -1,0 +1,31 @@
+{
+  "log": {
+    "address": "0xba12222222228d8ba445958a75a0704d566bf2c8",
+    "topics": [
+      "0x2170c741c41531aec20e7c107c24eecfdd15e69c9bb0a8dd37b1840b9e0b207b",
+      "0x5f1f4e50ba51d723f12385a8a9606afc3a0555f5000200000000000000000465",
+      "0x0000000000000000000000007f39c581f595b53c5cb19bd0b3f8da6c935e2ca0",
+      "0x0000000000000000000000005a98fcbea516cf06857215779fd812ca3bef1b32"
+    ],
+    "data": "0x000000000000000000000000000000000000000000000000002083411ec9dd4e000000000000000000000000000000000000000000000004a12f59ee9ea6ca21",
+    "blockHash": "0xebb683a58576a73159a488b9fd2868a61eb89d59650c847102eab3e09db8e51d",
+    "blockNumber": "0x1975472",
+    "blockTimestamp": "0x6b2c0df3",
+    "transactionHash": "0xa3063ca7cef713b865101b7f82c190d0d6982a7b50a2c706bb3496535df1dc10",
+    "transactionIndex": "0xba",
+    "logIndex": "0x151",
+    "removed": false
+  },
+  "assets": [
+    {
+      "address": "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+      "symbol": "wstETH",
+      "decimals": 18
+    },
+    {
+      "address": "0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32",
+      "symbol": "LDO",
+      "decimals": 18
+    }
+  ]
+}

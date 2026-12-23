@@ -1,7 +1,9 @@
 import bs58 from 'bs58'
-import programs from './idl.json' with { type: 'json' }
+import extra from './extra-idl.json' with { type: 'json' }
+import original from './idl.json' with { type: 'json' }
 import { trade } from './amount.js'
 
+const programs = { ...original, ...extra }
 const SOL = 'So11111111111111111111111111111111111111112'
 const v4 = '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'
 const bytes = (ix) => Buffer.from(bs58.decode(ix.data))
@@ -98,15 +100,50 @@ function transfer(ix, balances) {
   }
 }
 
-function rayFill(row, children, balances) {
+function transferFill(row, children, balances) {
   const a = row.accounts
   const buy = row.type.startsWith('buy')
-  const src = a.inputTokenAccount || (buy ? a.user_quote_token : a.user_base_token)
-  const dst = a.outputTokenAccount || (buy ? a.user_base_token : a.user_quote_token)
+  let src =
+    a.inputTokenAccount ||
+    a.input_token_account ||
+    a.user_token_in ||
+    (buy ? a.user_quote_token : a.user_base_token)
+  let dst =
+    a.outputTokenAccount ||
+    a.output_token_account ||
+    a.user_token_out ||
+    (buy ? a.user_base_token : a.user_quote_token)
+  let vaults = [
+    a.reserve_x,
+    a.reserve_y,
+    a.token_a_vault,
+    a.token_b_vault,
+    a.base_vault,
+    a.quote_vault,
+  ].filter(Boolean)
+  if (a.whirlpool) {
+    const forward = row.fields.a_to_b
+    if (typeof forward !== 'boolean') return
+    src = forward ? a.token_owner_account_a : a.token_owner_account_b
+    dst = forward ? a.token_owner_account_b : a.token_owner_account_a
+    vaults = [a.token_vault_a, a.token_vault_b]
+  }
   const transfers = children.map((i) => transfer(i, balances)).filter(Boolean)
-  const inputs = transfers.filter((t) => t.source === src)
-  const outputs = transfers.filter((t) => t.destination === dst)
-  if (src && dst && inputs.length === 1 && outputs.length === 1) row.trade = trade(inputs[0], outputs[0])
+  const inputs = transfers.filter(
+    (t) => t.source === src && (!vaults.length || vaults.includes(t.destination)),
+  )
+  const outputs = transfers.filter(
+    (t) => t.destination === dst && (!vaults.length || vaults.includes(t.source)),
+  )
+  if (
+    src &&
+    dst &&
+    inputs.length === 1 &&
+    outputs.length === 1 &&
+    inputs[0] !== outputs[0] &&
+    inputs[0].destination !== outputs[0].source
+  )
+    row.trade = trade(inputs[0], outputs[0])
 }
 
 export function parseSol({ transaction, meta, slot }) {
@@ -156,7 +193,13 @@ export function parseSol({ transaction, meta, slot }) {
           ...base,
           protocol: program?.name || 'RaydiumV4',
           type: schema.name,
-          pool: accounts.pool || accounts.bonding_curve || accounts.poolState || accounts.pool_state,
+          pool:
+            accounts.pool ||
+            accounts.bonding_curve ||
+            accounts.poolState ||
+            accounts.pool_state ||
+            accounts.lb_pair ||
+            accounts.whirlpool,
           accounts,
           fields: read(buf.subarray(program ? 8 : 1), schema.args),
           data: ix.data,
@@ -170,7 +213,7 @@ export function parseSol({ transaction, meta, slot }) {
         }
         if (/^(buy|sell|swap)/.test(row.type)) {
           if (program?.events) pumpFill(row, children, program, decimals)
-          else rayFill(row, children, balances)
+          else transferFill(row, children, balances)
         }
         rows.push(row)
       } catch {

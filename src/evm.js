@@ -1,11 +1,13 @@
-import { Interface, toQuantity } from 'ethers'
+import { Interface } from 'ethers'
 import { trade } from './amount.js'
 
 const swap =
   'address indexed sender,address indexed recipient,int256 amount0,int256 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick'
 const meme =
   'address token,address account,uint256 price,uint256 amount,uint256 cost,uint256 fee,uint256 offers,uint256 funds'
+import { extraEvents, special, enrichRows } from './pools.js'
 const schemas = {
+  ...extraEvents,
   V2: [
     'PairCreated(address indexed token0,address indexed token1,address pair,uint256 count)',
     'Swap(address indexed sender,uint256 amount0In,uint256 amount1In,uint256 amount0Out,uint256 amount1Out,address indexed to)',
@@ -59,6 +61,7 @@ export function decode(log, chainId) {
   const row = { ...base, protocol, type: f.name, fields }
   if (protocol === 'ERC20') return row
   row.pool = fields.pool || fields.pair || fields.token || log.address
+  if (extraEvents[protocol]) return special(row, args)
   if (protocol === 'FourMeme') {
     row.direction = f.name === 'TokenPurchase' ? 'buy' : 'sell'
     row.managerMatch =
@@ -76,42 +79,7 @@ export function decode(log, chainId) {
   return row
 }
 
-const calls = new Interface([
-  'function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[])',
-  ...['token0', 'token1', 'factory', 'decimals', 'symbol'].map(
-    (name) =>
-      'function ' +
-      name +
-      '() view returns (' +
-      (name === 'symbol' ? 'string' : name === 'decimals' ? 'uint8' : 'address') +
-      ')',
-  ),
-])
-async function lookup(rpc, height, addresses, names) {
-  const items = [...new Set(addresses)].map((address) => ({ address }))
-  for (let i = 0; i < items.length; i += 15) {
-    const jobs = items.slice(i, i + 15).flatMap((item) => names.map((name) => ({ item, name })))
-    const data = calls.encodeFunctionData('aggregate3', [
-      jobs.map(({ item, name }) => [item.address, true, calls.encodeFunctionData(name)]),
-    ])
-    const hex = await rpc('eth_call', [
-      { to: '0xca11bde05977b3631167028862be2a173976ca11', data },
-      toQuantity(height),
-    ])
-    const [results] = calls.decodeFunctionResult('aggregate3', hex)
-    jobs.forEach(({ item, name }, j) => {
-      if (!results[j].success) return
-      try {
-        const [value] = calls.decodeFunctionResult(name, results[j].returnData)
-        item[name] = name === 'decimals' ? Number(value) : value
-      } catch {
-        /* non-standard ERC20 */
-      }
-    })
-  }
-  return new Map(items.map((item) => [item.address, item]))
-}
-export async function parseLogs(rpc, logs, chainId, height, strict = false) {
+export async function parseLogs(rpc, logs, chainId, height, strict = false, initialization) {
   const rows = []
   for (const log of logs) {
     try {
@@ -129,27 +97,8 @@ export async function parseLogs(rpc, logs, chainId, height, strict = false) {
       })
     }
   }
-  const swaps = rows.filter((r) => r.trade)
   try {
-    const pools = await lookup(
-      rpc,
-      height,
-      swaps.map((r) => r.pool),
-      ['token0', 'token1', 'factory'],
-    )
-    const tokens = await lookup(
-      rpc,
-      height,
-      [...pools.values()].flatMap((p) => [p.token0, p.token1]).filter(Boolean),
-      ['decimals', 'symbol'],
-    )
-    for (const r of swaps) {
-      const pool = pools.get(r.pool)
-      attachPool(r, {
-        factory: pool.factory,
-        tokens: [tokens.get(pool.token0), tokens.get(pool.token1)],
-      })
-    }
+    await enrichRows(rpc, height, rows, initialization)
   } catch (e) {
     const reason = e.message.startsWith('eth_call ') ? e.message : e.code || e.name
     if (strict) throw Error('metadata unavailable: ' + reason)
