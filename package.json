@@ -1,0 +1,23 @@
+{
+  "name": "dex-node",
+  "version": "1.0.0",
+  "description": "Read-only EVM and Solana DEX indexer",
+  "main": "src/cli.js",
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/cli.js",
+    "demo": "node src/cli.js demo"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "bs58": "^6.0.0",
+    "decimal.js": "^10.6.0",
+    "ethers": "^6.18.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

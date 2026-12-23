@@ -1,0 +1,32 @@
+{
+  "0x6469b34a2a4723163c4902dbbdea728d20693c12": {
+    "factory": "0xC0AEe478e3658e2610c5F7A4A2E1777cE9e4f2Ac",
+    "tokens": [
+      {
+        "address": "0x85F17Cf997934a597031b2E18a9aB6ebD4B9f6a4",
+        "decimals": 24,
+        "symbol": "NEAR"
+      },
+      {
+        "address": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "decimals": 18,
+        "symbol": "WETH"
+      }
+    ]
+  },
+  "0xb25ad62b46aff64d242099a49a88bcb85273b013": {
+    "factory": "0x00a38533c68327aBE0Cc265436e036066E2D6B38",
+    "tokens": [
+      {
+        "address": "0x2D1F7226Bd1F780AF6B9A49DCC0aE00E8Df4bDEE",
+        "decimals": 18,
+        "symbol": "NVDAon"
+      },
+      {
+        "address": "0x61882Bb63aF8e6A39531175CdfDe1Fcd98346503",
+        "decimals": 18,
+        "symbol": "CBRSon"
+      }
+    ]
+  }
+}
